@@ -77,5 +77,3 @@ Test evidence: see the CI/local output of `./mvnw clean verify` attached to this
 - Seed credentials and the default JWT secret are for local development only; set `BOOKWORM_JWT_SECRET` and change seed passwords for any shared environment.
 - Payments are simulated; no external provider is called.
 - Schema and seed data run at startup (`schema.sql`, `data.sql`, idempotent); there is no migration tool.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
