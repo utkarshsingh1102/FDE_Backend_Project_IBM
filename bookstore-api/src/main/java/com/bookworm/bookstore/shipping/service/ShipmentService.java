@@ -1,5 +1,6 @@
 package com.bookworm.bookstore.shipping.service;
 
+import com.bookworm.bookstore.common.events.OrderAddressChangedEvent;
 import com.bookworm.bookstore.common.events.OrderStatusChangedEvent;
 import com.bookworm.bookstore.common.exception.NotFoundException;
 import com.bookworm.bookstore.common.pricing.DeliveryEstimator;
@@ -111,6 +112,29 @@ public class ShipmentService {
                 // PENDING_PAYMENT: nothing to ship
             }
         }
+    }
+
+    /**
+     * FR-54: the order's delivery address changed. A forward shipment that has not been dispatched yet (CREATED)
+     * follows the new destination pincode, zone and ETA; dispatched or closed shipments are left untouched.
+     */
+    @Transactional
+    public void onOrderAddressChanged(OrderAddressChangedEvent event) {
+        forward(event.orderId()).ifPresent(s -> {
+            if (s.getStatus() != ShipmentStatus.CREATED) {
+                log.warn("shipment orderId={} status={} not re-routed after address change", event.orderId(),
+                        s.getStatus());
+                return;
+            }
+            s.setDestinationPincode(event.pincode());
+            if (event.zone() != null) {
+                s.setZone(event.zone());
+                s.setCarrier(event.zone() == ShippingZone.DIGITAL ? ShippingQuoteService.DIGITAL_CARRIER
+                        : ShippingQuoteService.CARRIER);
+            }
+            s.setEstimatedDeliveryDate(event.estimatedDeliveryDate());
+            save(s);
+        });
     }
 
     private void createForward(Long orderId) {

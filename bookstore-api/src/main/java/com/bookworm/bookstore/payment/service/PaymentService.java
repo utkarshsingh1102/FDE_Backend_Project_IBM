@@ -29,6 +29,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.YearMonth;
@@ -94,6 +95,14 @@ public class PaymentService {
         }
         Order order = payment.getOrder();
         requirePayable(order);
+        // The order total can change between initiate and complete (FR-54 address change re-prices delivery while
+        // PENDING_PAYMENT). Nothing has been charged yet, so charge the current total, never a stale snapshot.
+        BigDecimal payable = MoneyUtil.scale(order.getTotalAmount());
+        if (payment.getAmount() == null || payment.getAmount().compareTo(payable) != 0) {
+            log.info("payment id={} amount re-synced {} -> {} (order total changed)", payment.getId(),
+                    payment.getAmount(), payable);
+            payment.setAmount(payable);
+        }
 
         GatewayResult result = switch (payment.getMethod()) {
             case CREDIT_CARD, DEBIT_CARD -> payByCard(payment, req.card());

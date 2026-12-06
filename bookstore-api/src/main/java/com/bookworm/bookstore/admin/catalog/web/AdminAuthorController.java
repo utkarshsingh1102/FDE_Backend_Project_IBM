@@ -1,5 +1,7 @@
 package com.bookworm.bookstore.admin.catalog.web;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.bookworm.bookstore.admin.catalog.dto.AuthorRequest;
 import com.bookworm.bookstore.admin.catalog.service.AdminAuthorService;
 import com.bookworm.bookstore.catalog.dto.AuthorDetailResponse;
@@ -25,6 +27,7 @@ public class AdminAuthorController {
     }
 
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<AuthorDetailResponse> create(@Valid @RequestBody AuthorRequest request) {
         AuthorDetailResponse created = service.create(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}")
@@ -37,6 +40,7 @@ public class AdminAuthorController {
     }
 
     @DeleteMapping("/{authorId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public ResponseEntity<Void> delete(@PathVariable Long authorId) {
         service.delete(authorId);
         return ResponseEntity.noContent().build();

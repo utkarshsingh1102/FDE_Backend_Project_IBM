@@ -1,5 +1,7 @@
 package com.bookworm.bookstore.coupon.web;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.bookworm.bookstore.coupon.dto.CouponRequest;
 import com.bookworm.bookstore.coupon.dto.CouponResponse;
 import com.bookworm.bookstore.coupon.service.CouponService;
@@ -35,6 +37,7 @@ public class AdminCouponController {
     }
 
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<CouponResponse> create(@Valid @RequestBody CouponRequest request) {
         CouponResponse created = couponService.create(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}")
@@ -53,6 +56,7 @@ public class AdminCouponController {
     }
 
     @DeleteMapping("/{couponId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public ResponseEntity<Void> deactivate(@PathVariable Long couponId) {
         couponService.deactivate(couponId);
         return ResponseEntity.noContent().build();

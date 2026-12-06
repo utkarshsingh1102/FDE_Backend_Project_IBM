@@ -1,5 +1,7 @@
 package com.bookworm.bookstore.payment.web;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.bookworm.bookstore.payment.dto.CompletePaymentRequest;
 import com.bookworm.bookstore.payment.dto.InitiatePaymentRequest;
 import com.bookworm.bookstore.payment.dto.PaymentResponse;
@@ -31,6 +33,7 @@ public class PaymentController {
     }
 
     @PostMapping("/payments")
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<PaymentResponse> initiate(@Valid @RequestBody InitiatePaymentRequest request) {
         PaymentResponse payment = paymentService.initiate(currentUser.requireUserId(), request.orderId(),
                 request.method());

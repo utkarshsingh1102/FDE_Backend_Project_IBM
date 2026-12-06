@@ -39,6 +39,7 @@ public class ReviewController {
     }
 
     @PostMapping("/books/{bookId}/reviews")
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<ReviewResponse> create(@PathVariable Long bookId, @Valid @RequestBody ReviewRequest request) {
         ReviewResponse created = reviewService.create(bookId, request);
         URI location = ServletUriComponentsBuilder.fromCurrentContextPath().path("/api/v1/reviews/{id}")

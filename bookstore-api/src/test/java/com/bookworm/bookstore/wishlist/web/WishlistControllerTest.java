@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** IT-WSH-01 (wishlist part). */
 @IntegrationTest
-class WishlistControllerIT {
+class WishlistControllerTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired BookRepository bookRepository;

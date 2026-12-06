@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** IT-ADDR-01. */
 @IntegrationTest
-class AddressControllerIT {
+class AddressControllerTest {
 
     @Autowired MockMvc mockMvc;
 

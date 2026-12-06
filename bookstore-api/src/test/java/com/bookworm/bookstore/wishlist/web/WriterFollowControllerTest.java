@@ -21,7 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** IT-WSH-01 (My Writers part). */
 @IntegrationTest
-class WriterFollowControllerIT {
+class WriterFollowControllerTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired AuthorRepository authorRepository;

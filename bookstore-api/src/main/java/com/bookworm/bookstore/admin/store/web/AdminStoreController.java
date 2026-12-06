@@ -1,5 +1,7 @@
 package com.bookworm.bookstore.admin.store.web;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.bookworm.bookstore.admin.store.service.AdminStoreService;
 import com.bookworm.bookstore.store.dto.StorePolicyRequest;
 import com.bookworm.bookstore.store.dto.StorePolicyResponse;
@@ -34,6 +36,7 @@ public class AdminStoreController {
     }
 
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<StoreResponse> create(@Valid @RequestBody StoreRequest request) {
         StoreResponse created = service.createStore(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}")

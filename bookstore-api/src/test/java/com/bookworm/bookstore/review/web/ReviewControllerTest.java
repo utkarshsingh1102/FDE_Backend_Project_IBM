@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** IT-REV-01. */
 @IntegrationTest
-class ReviewControllerIT {
+class ReviewControllerTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired BookRepository bookRepository;

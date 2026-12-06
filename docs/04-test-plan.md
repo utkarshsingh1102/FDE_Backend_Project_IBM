@@ -6,9 +6,9 @@
 |---|---|---|---|
 | Unit | JUnit 5, Mockito, AssertJ (all via `spring-boot-starter-*-test`) | Pure business rules: pricing, coupons, delivery, masking/Luhn, rating maths, status transitions, gateway simulation | WP that owns the class (WP0 for `common`) |
 | Web / integration (per module) | `@IntegrationTest` = `@SpringBootTest` + `@AutoConfigureMockMvc` + `@ActiveProfiles("test")` + `MutableClock`; H2 in-memory `MODE=PostgreSQL` loaded from the real `schema.sql` + `data.sql` | Every endpoint: happy path, validation (400), auth (401/403), ownership (404), main business errors (409/422), JSON shape vs `openapi.yaml` | Each feature WP for its endpoints |
-| Cross-module journeys | Same harness, real JWTs (register/login through the API) | End-to-end purchase, cancel/refund, return, failed payment, entitlement | WP-Test |
+| Cross-module journeys | `@JourneyTest` = `@IntegrationTest` on a **separate** H2 database (`bookworm_journeys`), real JWTs (register/login through the API), JDBC for side-effect checks | End-to-end purchase, cancel/refund, return, failed payment, entitlement | WP-Test |
 | Smoke (system) | `scripts/smoke-test.sh` (bash + curl + jq) against `./mvnw spring-boot:run` on PostgreSQL 16 :5434, followed by `psql` checks | Full happy path + key negative checks on real DB | WP-Test (script), WP-QA (execution evidence) |
-| Contract | Python `yaml.safe_load` + `openapi-spec-validator` on `docs/openapi.yaml`; diff against `/v3/api-docs` | Spec validity and implementation parity | WP-QA |
+| Contract | `bookstore-api/scripts/check-spec-conformance.py` (python3 + PyYAML): diffs the running app's `/v3/api-docs` against `docs/openapi.yaml` (operations, success codes; parameter names as warnings) | Implementation parity with the spec | WP-Test |
 
 Spring Boot 4 notes for test authors: MockMvc auto-config lives in `spring-boot-starter-webmvc-test` (`org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc`); use `@MockitoBean` (`org.springframework.test.context.bean.override.mockito`) instead of the removed `@MockBean`; `SecurityMockMvcRequestPostProcessors.jwt()` from `spring-security-test`. Verify package names against the jars if the IDE disagrees — do not add dependencies.
 
@@ -84,7 +84,11 @@ Each row lists the minimum cases; every class also asserts `Content-Type: applic
 
 ## 4. Cross-module journey tests (WP-Test, package `it`, full build)
 
-All use real tokens obtained through `/auth/register` / `/auth/login`, fresh users, and assert DB state via repositories where noted.
+All use real tokens obtained through `/auth/register` / `/auth/login`, fresh users, and assert DB state with JDBC where noted.
+Journeys commit paid orders dated in the test clock's month; they therefore run on their own in-memory database
+(`@JourneyTest`, package `com.bookworm.bookstore.it`) so that month-based expectations of the module tests
+(e.g. "Bestsellers this Month") are not disturbed. Tokens expire after 60 minutes of clock time, so journeys that
+move the `MutableClock` log in again (`relogin`).
 
 | ID | Journey | Steps & assertions |
 |---|---|---|
@@ -100,17 +104,33 @@ All use real tokens obtained through `/auth/register` / `/auth/login`, fresh use
 | JT-10 | **Modify order address** | place order to 560034 (LOCAL, small order 149 → charge 30) → change to 400001 while PENDING_PAYMENT → delivery 80, total recomputed; after payment change to another NATIONAL address OK, to LOCAL 422 `ADDRESS_CHANGE_REPRICES_ORDER` |
 | JT-11 | **Logout** | logout → same token on `/cart` 401 `TOKEN_REVOKED`; new login works |
 
+Implementation (all in `src/test/java/com/bookworm/bookstore/it/`, base class `JourneySupport`):
+
+| ID | Test class · method |
+|---|---|
+| JT-01 | `PurchaseJourneyTest.happyPurchase` |
+| JT-02 | `PurchaseJourneyTest.cancelWithinWindowRefundsEverything` |
+| JT-03 | `PurchaseJourneyTest.cancelAfterWindowRejected` |
+| JT-04 | `PaymentJourneyTest.failedPaymentsThenRetry` |
+| JT-05 | `FulfilmentJourneyTest.fulfilmentAndReturn`, `FulfilmentJourneyTest.returnAfterWindowRejected` (7-day window) |
+| JT-06 | `PaymentJourneyTest.walletPaymentCancelledRefundsToWallet` |
+| JT-07 | `EntitlementJourneyTest.membersOnlyBooks` |
+| JT-08 | `FulfilmentJourneyTest.buyAgainAndRecommendations` |
+| JT-09 | `ReviewJourneyTest.verifiedPurchaseReviews` |
+| JT-10 | `OrderAddressJourneyTest.modifyOrderAddress`, `.addressChangeAfterConfirmationReroutesShipment` (shipment follows the address — `OrderAddressChangedEvent`), `.addressChangeBetweenInitiateAndComplete` (no under-payment after re-pricing) |
+| JT-11 | `LogoutJourneyTest.logoutRevokesToken`, `LogoutJourneyTest.tokenExpires` |
+
 ---
 
 ## 5. End-to-end smoke test against real PostgreSQL (`bookstore-api/scripts/smoke-test.sh`)
 
-Preconditions: PostgreSQL 16 container on `localhost:5434` (db/user/password `bookworm`); app started with `./mvnw spring-boot:run` (default profile); `curl`, `jq`, `psql` installed. Script: `set -euo pipefail`, `BASE=${BASE:-http://localhost:8080/api/v1}`, helper `req METHOD PATH [BODY] [TOKEN]` that prints status + body and an `expect_status` assertion; unique email `smoke+$(date +%s)@example.com`; prints `PASS <step>` per step, exits non-zero on the first failure.
+Preconditions: PostgreSQL 16 container on `localhost:5434` (db/user/password `bookworm`); app started with `./mvnw spring-boot:run` (default profile); `curl`, `jq` installed; `psql` on PATH, or else the script runs `docker exec bookworm-postgres psql` (`PG_CONTAINER` overrides the name). Script: `set -euo pipefail`, `BASE=${BASE:-http://localhost:8080/api/v1}`, helper `req METHOD PATH [BODY] [TOKEN]` that prints status + body and an `expect_status` assertion; unique email `smoke+$(date +%s)@example.com`; prints `PASS <step>` per step, exits non-zero on the first failure.
 
 | # | Request | Expect |
 |---|---|---|
 | S01 | `GET /actuator/health` (server root) | 200, `status=UP` |
 | S02 | `GET /categories` | 200, ≥23 items, includes slug `romance` |
-| S03 | `GET /books?category=self-help&sort=price_asc` | 200, first title "Joy of Minimalism", price 149 |
+| S03 | `GET /books?category=self-help&sort=price_asc` | 200, `totalElements=5`; first "Meditations for the Modern Mind" (129, also linked to self-help in the seed), second "Joy of Minimalism" (149) |
 | S04 | `GET /books/{joyId}`, `GET /books/{joyId}/related`, `GET /sections/bestsellers`, `GET /sections/new-launches` | 200; detail `publisher.name="ABC Publishers"` |
 | S05 | `POST /auth/register` new user | 201, token saved as `$TOKEN` |
 | S06 | `GET /wallet` | 200, `giftPoints=50`, `balance=0` |
@@ -133,16 +153,29 @@ Preconditions: PostgreSQL 16 container on `localhost:5434` (db/user/password `bo
 | S23 | `GET /books/999999` | 404, `code=NOT_FOUND`, content-type `application/problem+json` |
 | S24 | `POST /auth/logout` → `GET /auth/me` | 204 then 401 |
 
-**DB verification (run after the script; printed by the script when `psql` is on PATH):**
+Additional steps in the script so that every HTTP verb is exercised and persisted:
+
+| # | Request | Expect |
+|---|---|---|
+| S05b | `PUT /auth/me` (phone) | 200, `phone=+919123456780` |
+| S07 | + `POST` 560001 / 400001 / 110001 addresses, `PUT /addresses/{id}`, `DELETE /addresses/{id}` | 201/200/204, 3 addresses left |
+| S08a | `POST /wishlist`, `GET /wishlist`, `DELETE /wishlist/{bookId}` | 201, 1 item, 204 |
+| S08 | + `PUT /cart/items/{joy}` qty 3 → 1, `DELETE /cart/items/{ebook}` | 200 |
+| S12b | `PATCH /orders/{id}/address` (560001, PENDING_PAYMENT) | 200, same total (LOCAL, free delivery) |
+| S15b | `PATCH /orders/{id}/address` (400001, CONFIRMED, free delivery) → `GET /orders/{id}/shipments`, `GET /shipments/track/{no}` | order NATIONAL; shipment pincode 400001, zone NATIONAL, ETA = order ETA |
+| S17 | + `PUT /reviews/{id}` rating 4 | 200 |
+| S21b | `DELETE /cart` | 204, count 0 |
+
+**DB verification** — asserted by the script (steps D01–D15: the queries below plus profile phone, addresses, review, wishlist, cart, revoked token and seed-book count; D06 also checks both shipments went to 400001/NATIONAL after S15b):
 
 ```sql
 -- order persisted with snapshot amounts and final status
 SELECT order_number, status, subtotal, coupon_discount, points_redeemed, tax_amount, delivery_charge, total_amount, points_earned
-FROM orders WHERE order_number = :'order_number';                          -- RETURNED, 548.00, 100.00, 50, 19.90, 0.00, 417.90, 4
+FROM orders WHERE order_number = :'order_number';                          -- RETURNED, 548.00, 100.00, 50, 19.90, 0.00, 417.90, 4 (ship_pincode 400001, NATIONAL)
 SELECT status, history_count FROM (SELECT o.status, (SELECT count(*) FROM order_status_history h WHERE h.order_id = o.id) history_count FROM orders o WHERE o.order_number = :'order_number') x;  -- 6 rows of history
-SELECT payment_method, status, masked_card, card_last4 FROM payments WHERE order_id = :order_id ORDER BY id;  -- FAILED + REFUNDED, no full PAN anywhere
+SELECT payment_method, status, masked_card, card_last4 FROM payments WHERE order_id = :order_id ORDER BY id;  -- FAILED + REFUNDED, no full PAN anywhere (p::text NOT LIKE '%4111111111111111%')
 SELECT destination, amount FROM refunds WHERE order_id = :order_id;          -- ORIGINAL_METHOD 417.90
-SELECT shipment_type, status FROM shipments WHERE order_id = :order_id ORDER BY id;  -- FORWARD DELIVERED, RETURN DELIVERED
+SELECT shipment_type, status, destination_pincode, zone FROM shipments WHERE order_id = :order_id ORDER BY id;  -- FORWARD/RETURN DELIVERED, 400001, NATIONAL
 SELECT txn_type, points, balance_after FROM gift_point_transactions g JOIN wallets w ON w.id = g.wallet_id
   JOIN users u ON u.id = w.user_id WHERE u.email = :'email' ORDER BY g.id;  -- WELCOME_BONUS 50, REDEEM -50, EARN 4, RESTORE 50, REVERSAL -4
 SELECT count(*) FROM coupon_redemptions r JOIN orders o ON o.id = r.order_id WHERE o.order_number = :'order_number';  -- 1 (not released on return)
@@ -154,57 +187,95 @@ The script re-run must also succeed (new user each run); restarting the app must
 
 ## 6. Traceability (FR → tests)
 
-| FR | Tests |
+Test classes live under `bookstore-api/src/test/java/com/bookworm/bookstore/` (package shown); journeys are in `it/`.
+`S..`/`D..` are steps of `bookstore-api/scripts/smoke-test.sh`. Every class listed runs in `./mvnw clean install`.
+
+### 6.1 Test ID → class
+
+| ID | Class |
 |---|---|
-| FR-01 register | IT-AUTH-01, IT-WAL-01, JT-01, S05–S06 |
-| FR-02 login | IT-AUTH-01, S18 |
-| FR-03 logout | UT-JWT-01, IT-AUTH-01, JT-11, S24 |
-| FR-04 profile | IT-AUTH-01 |
-| FR-05 guest browse | IT-SEC-01, IT-CAT-01..05, S02–S04 |
-| FR-06 roles/ownership | IT-SEC-01, IT-ADDR-01, IT-ORD-01, IT-PAY-01, IT-STO-01, S22 |
-| FR-07 addresses | IT-ADDR-01, S07 |
-| FR-10 categories | IT-CAT-01, S02 |
-| FR-11 search/filter/sort | IT-CAT-02, S03 |
-| FR-12 book detail | IT-CAT-03, S04 |
-| FR-13 delivery date tag | UT-DLV-01, IT-CAT-03 |
-| FR-14 related/up-/cross-sell | UT-CAT-01, IT-CAT-04 |
-| FR-15 recommended | UT-CAT-01, IT-CAT-04, JT-08 |
-| FR-16 bestsellers | UT-CAT-01, IT-CAT-04, S04 |
-| FR-17 new launches | IT-CAT-04, S04 |
-| FR-18 writers | IT-CAT-05 |
-| FR-19 publishers | IT-CAT-05 |
-| FR-20 My Writers | IT-WSH-01 |
-| FR-21 entitlement | IT-CAT-02, IT-CAT-03, JT-07 |
-| FR-25..28 reviews | UT-REV-01, IT-REV-01, JT-09, S17 |
-| FR-30 wishlist | IT-WSH-01 |
-| FR-35..39 cart | UT-CRT-01, IT-CRT-01, S08, S12 |
-| FR-40 buy again | IT-CRT-02, JT-08, S21 |
-| FR-45, FR-46 coupons | UT-CPN-01, IT-CPN-01, S09 |
-| FR-50 checkout preview | UT-PRC-01..03, IT-ORD-01, S10 |
-| FR-51 place order | IT-ORD-01, JT-01, S11 |
-| FR-52, FR-53 history/detail | IT-ORD-01, S15 |
-| FR-54 modify order | IT-ORD-02, JT-10 |
-| FR-55 cancel ≤48h | UT-ORD-03, IT-ORD-02, JT-02, JT-03, JT-06 |
-| FR-56 return | UT-ORD-03, JT-05, S19 |
-| FR-57 confirmation | IT-ORD-02, JT-01, S15 |
-| FR-58 admin orders | UT-ORD-01, UT-ORD-02, IT-ORD-03, JT-05, S18 |
-| FR-60..62 payments | UT-PAY-01, UT-PAY-02, IT-PAY-01, JT-04, S13–S14 |
-| FR-63 refunds | JT-02, JT-05, JT-06, S19 |
-| FR-64 wallet | IT-WAL-01, JT-04, JT-06 |
-| FR-65 gift points | UT-PRC-01, UT-WAL-01, JT-01, JT-02, S16, S20 |
-| FR-70 shipping quote | UT-DLV-01, IT-SHP-01 |
-| FR-71 shipments/tracking | IT-SHP-01, JT-01, S15, S18 |
-| FR-72 return shipment | IT-SHP-01, JT-05 |
-| FR-80..82 store admin/policy | IT-STO-01 |
-| FR-83, FR-84 catalog admin | IT-ADM-01, IT-ADM-02 |
-| FR-85 coupon admin | IT-CPN-01 |
-| FR-90 OpenAPI/Swagger | contract check (WP-QA), `/swagger-ui.html` 200 in IT-SEC-01 |
-| FR-91 health | IT-SEC-01, S01 |
-| FR-92 schema + seed | WP0 `SeedDataTest`, restart check in §5 |
-| NFR-02 payment data | UT-UTL-01, IT-PAY-01, §5 DB query |
-| NFR-04 error contract | every IT class, S22–S23 |
-| NFR-05 consistency | JT-02 (all side effects or none), IT-ORD-01 (stock conditional update) |
-| NFR-06 money/time | UT-PRC-*, UT-DLV-01, UT-ORD-03 |
+| UT-PRC-01..03 | `common.pricing.PricingCalculatorTest` |
+| UT-CPN-01 | `common.pricing.CouponEvaluatorTest` |
+| UT-DLV-01 | `common.pricing.DeliveryEstimatorTest` |
+| UT-UTL-01 | `common.util.UtilitiesTest` |
+| UT-JWT-01 | `security.JwtServiceTest` |
+| UT-ORD-01 / 02 / 03 | `order.domain.OrderStatusTest` / `order.service.OrderStatusServiceTest` / `order.service.OrderCommandServiceTest` |
+| UT-PAY-01 / 02 | `payment.service.SimulatedPaymentGatewayTest` / `payment.service.PaymentServiceTest` |
+| UT-WAL-01 | `wallet.service.GiftPointServiceTest` |
+| UT-REV-01 | `review.service.RatingCalculatorTest` |
+| UT-CRT-01 | `cart.service.CartServiceTest` |
+| UT-CAT-01 | `catalog.SectionServiceTest` |
+| UT-SHP-01 (new) | `shipping.ShipmentServiceAddressChangeTest` (forward shipment follows an address change) |
+| IT-AUTH-01 | `user.web.AuthControllerTest` |
+| IT-ADDR-01 | `user.web.AddressControllerTest` |
+| IT-CAT-01..05 | `catalog.CategoryControllerTest`, `catalog.BookSearchControllerTest`, `catalog.BookDetailControllerTest`, `catalog.RelatedAndSectionsControllerTest`, `catalog.AuthorAndPublisherControllerTest` |
+| IT-STO-01 | `store.StorePolicyControllerTest`, `admin.store.AdminStoreControllerTest` |
+| IT-ADM-01 / 02 | `admin.catalog.AdminBookControllerTest` / `admin.catalog.AdminMasterDataControllerTest` |
+| IT-REV-01 | `review.web.ReviewControllerTest` |
+| IT-WSH-01 | `wishlist.web.WishlistControllerTest`, `wishlist.web.WriterFollowControllerTest` |
+| IT-CRT-01, IT-CRT-02 | `cart.CartControllerTest` |
+| IT-CPN-01 | `coupon.CouponControllerTest` |
+| IT-ORD-01 / 02 / 03 | `order.CheckoutControllerTest` + `order.OrderControllerTest` / `order.OrderControllerTest` / `order.AdminOrderControllerTest` |
+| IT-PAY-01 | `payment.PaymentControllerTest` |
+| IT-WAL-01 | `wallet.WalletControllerTest` |
+| IT-SHP-01 | `shipping.ShippingControllerTest` |
+| IT-SEC-01 | `security.SecurityMatrixTest`, `common.exception.GlobalExceptionHandlerTest` |
+| Seed / mapping | `common.SeedDataTest`, `common.mapper.BookMapperTest`, `BookstoreApiApplicationTests` |
+| JT-01..11 | see §4 (`it.*JourneyTest`) |
+
+### 6.2 FR → tests
+
+| FR | Tests (classes) | Smoke |
+|---|---|---|
+| FR-01 register | `AuthControllerTest`, `WalletControllerTest`, `PurchaseJourneyTest` | S05–S06 |
+| FR-02 login | `AuthControllerTest`, `LogoutJourneyTest` | S18 |
+| FR-03 logout | `JwtServiceTest`, `AuthControllerTest`, `LogoutJourneyTest` | S24, D14 |
+| FR-04 profile | `AuthControllerTest` | S05b, D09 |
+| FR-05 guest browse | `SecurityMatrixTest`, `CategoryControllerTest`, `BookSearchControllerTest`, `BookDetailControllerTest`, `RelatedAndSectionsControllerTest`, `AuthorAndPublisherControllerTest`, `EntitlementJourneyTest` | S02–S04 |
+| FR-06 roles/ownership | `SecurityMatrixTest`, `AddressControllerTest`, `OrderControllerTest`, `PaymentControllerTest`, `AdminStoreControllerTest`, `FulfilmentJourneyTest`, `OrderAddressJourneyTest` | S22 |
+| FR-07 addresses | `AddressControllerTest` | S07, D10 |
+| FR-10 categories | `CategoryControllerTest` | S02 |
+| FR-11 search/filter/sort | `BookSearchControllerTest` | S03 |
+| FR-12 book detail | `BookDetailControllerTest`, `BookMapperTest` | S04 |
+| FR-13 delivery date tag | `DeliveryEstimatorTest`, `BookDetailControllerTest` | — |
+| FR-14 related/up-/cross-sell | `SectionServiceTest`, `RelatedAndSectionsControllerTest` | S04 |
+| FR-15 recommended | `SectionServiceTest`, `RelatedAndSectionsControllerTest`, `FulfilmentJourneyTest` (JT-08) | — |
+| FR-16 bestsellers | `SectionServiceTest`, `RelatedAndSectionsControllerTest` | S04 |
+| FR-17 new launches | `RelatedAndSectionsControllerTest` | S04 |
+| FR-18 writers | `AuthorAndPublisherControllerTest` | — |
+| FR-19 publishers | `AuthorAndPublisherControllerTest` | — |
+| FR-20 My Writers | `WriterFollowControllerTest` | — |
+| FR-21 entitlement | `BookSearchControllerTest`, `BookDetailControllerTest`, `EntitlementJourneyTest` (JT-07) | — |
+| FR-25..28 reviews | `RatingCalculatorTest`, `ReviewControllerTest`, `ReviewJourneyTest` (JT-09) | S17, D11 |
+| FR-30 wishlist | `WishlistControllerTest` | S08a, D12 |
+| FR-35..39 cart | `CartServiceTest`, `CartControllerTest` | S08, S12, S21b, D13 |
+| FR-40 buy again | `CartControllerTest`, `FulfilmentJourneyTest` (JT-08) | S21 |
+| FR-45, FR-46 coupons | `CouponEvaluatorTest`, `CouponControllerTest`, `PurchaseJourneyTest`, `FulfilmentJourneyTest` | S09, D08 |
+| FR-50 checkout preview | `PricingCalculatorTest`, `CheckoutControllerTest`, `PurchaseJourneyTest`, `PaymentJourneyTest` | S10 |
+| FR-51 place order | `CheckoutControllerTest`, `PurchaseJourneyTest` (JT-01) | S11, D01 |
+| FR-52, FR-53 history/detail | `OrderControllerTest`, `PurchaseJourneyTest` | S15 |
+| FR-54 modify order | `OrderCommandServiceTest`, `OrderControllerTest`, `OrderAddressJourneyTest` (JT-10), `ShipmentServiceAddressChangeTest` | S12b, S15b, D06 |
+| FR-55 cancel ≤48h | `OrderCommandServiceTest`, `OrderControllerTest`, `PurchaseJourneyTest` (JT-02, JT-03), `PaymentJourneyTest` (JT-06) | — |
+| FR-56 return | `OrderCommandServiceTest`, `FulfilmentJourneyTest` (JT-05) | S19 |
+| FR-57 confirmation | `OrderControllerTest`, `PurchaseJourneyTest` (JT-01) | S15 |
+| FR-58 admin orders | `OrderStatusTest`, `OrderStatusServiceTest`, `AdminOrderControllerTest`, `FulfilmentJourneyTest` (JT-05) | S18, D02 |
+| FR-60..62 payments | `SimulatedPaymentGatewayTest`, `PaymentServiceTest`, `PaymentControllerTest`, `PaymentJourneyTest` (JT-04), `OrderAddressJourneyTest` (JT-10c) | S13–S14, D03 |
+| FR-63 refunds | `PurchaseJourneyTest` (JT-02), `FulfilmentJourneyTest` (JT-05), `PaymentJourneyTest` (JT-06) | S19, D05 |
+| FR-64 wallet | `WalletControllerTest`, `PaymentJourneyTest` (JT-04, JT-06) | S06 |
+| FR-65 gift points | `PricingCalculatorTest`, `GiftPointServiceTest`, `PurchaseJourneyTest`, `FulfilmentJourneyTest` | S16, S20, D07 |
+| FR-70 shipping quote | `DeliveryEstimatorTest`, `ShippingControllerTest` | — |
+| FR-71 shipments/tracking | `ShippingControllerTest`, `PurchaseJourneyTest`, `OrderAddressJourneyTest` | S15, S15b, S18, D06 |
+| FR-72 return shipment | `ShippingControllerTest`, `FulfilmentJourneyTest` (JT-05) | S19, D06 |
+| FR-80..82 store admin/policy | `StorePolicyControllerTest`, `AdminStoreControllerTest` | — |
+| FR-83, FR-84 catalog admin | `AdminBookControllerTest`, `AdminMasterDataControllerTest` | — |
+| FR-85 coupon admin | `CouponControllerTest` | — |
+| FR-90 OpenAPI/Swagger | `SecurityMatrixTest` (`/v3/api-docs` public), `scripts/check-spec-conformance.py` | — |
+| FR-91 health | `SecurityMatrixTest` | S01 |
+| FR-92 schema + seed | `SeedDataTest` | D15 (re-run / restart: no duplicate seed rows) |
+| NFR-02 payment data | `UtilitiesTest`, `PaymentControllerTest` | D03, D04 |
+| NFR-04 error contract | every controller test, `GlobalExceptionHandlerTest`, journeys (`expectProblem`) | S22–S23 |
+| NFR-05 consistency | `PurchaseJourneyTest` (JT-02: all side effects or none), `CheckoutControllerTest` (stock conditional update) | — |
+| NFR-06 money/time | `PricingCalculatorTest`, `DeliveryEstimatorTest`, `OrderCommandServiceTest` | — |
 
 ## 7. Defect handling
 

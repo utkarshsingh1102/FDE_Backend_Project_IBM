@@ -1,5 +1,6 @@
 package com.bookworm.bookstore.shipping.listener;
 
+import com.bookworm.bookstore.common.events.OrderAddressChangedEvent;
 import com.bookworm.bookstore.common.events.OrderStatusChangedEvent;
 import com.bookworm.bookstore.shipping.service.ShipmentService;
 import org.springframework.context.event.EventListener;
@@ -18,5 +19,10 @@ public class ShipmentEventListener {
     @EventListener
     public void onOrderStatusChanged(OrderStatusChangedEvent event) {
         shipmentService.onOrderStatusChanged(event);
+    }
+
+    @EventListener
+    public void onOrderAddressChanged(OrderAddressChangedEvent event) {
+        shipmentService.onOrderAddressChanged(event);
     }
 }

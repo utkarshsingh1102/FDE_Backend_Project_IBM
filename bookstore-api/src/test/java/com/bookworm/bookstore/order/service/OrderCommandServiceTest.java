@@ -12,6 +12,7 @@ import com.bookworm.bookstore.support.MutableClock;
 import com.bookworm.bookstore.support.TestPolicies;
 import com.bookworm.bookstore.user.repository.AddressRepository;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -40,7 +41,7 @@ class OrderCommandServiceTest {
     MutableClock clock = new MutableClock();
     OrderCommandService service = new OrderCommandService(orderRepository, mock(AddressRepository.class),
             statusService, mock(OrderMapper.class), policyProvider, new PricingCalculator(),
-            new DeliveryEstimator(clock), clock);
+            new DeliveryEstimator(clock), mock(ApplicationEventPublisher.class), clock);
 
     @BeforeEach
     void setUp() {

@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** IT-AUTH-01. */
 @IntegrationTest
-class AuthControllerIT {
+class AuthControllerTest {
 
     @Autowired MockMvc mockMvc;
 

@@ -1,6 +1,7 @@
 package com.bookworm.bookstore.order.service;
 
 import com.bookworm.bookstore.catalog.domain.BookFormat;
+import com.bookworm.bookstore.common.events.OrderAddressChangedEvent;
 import com.bookworm.bookstore.common.exception.BusinessRuleException;
 import com.bookworm.bookstore.common.exception.ErrorCode;
 import com.bookworm.bookstore.common.exception.NotFoundException;
@@ -20,6 +21,7 @@ import com.bookworm.bookstore.user.domain.Address;
 import com.bookworm.bookstore.user.repository.AddressRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,12 +46,14 @@ public class OrderCommandService {
     private final PolicyProvider policyProvider;
     private final PricingCalculator pricingCalculator;
     private final DeliveryEstimator deliveryEstimator;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public OrderCommandService(OrderRepository orderRepository, AddressRepository addressRepository,
                                OrderStatusService orderStatusService, OrderMapper orderMapper,
                                PolicyProvider policyProvider, PricingCalculator pricingCalculator,
-                               DeliveryEstimator deliveryEstimator, Clock clock) {
+                               DeliveryEstimator deliveryEstimator, ApplicationEventPublisher events,
+                               Clock clock) {
         this.orderRepository = orderRepository;
         this.addressRepository = addressRepository;
         this.orderStatusService = orderStatusService;
@@ -57,6 +61,7 @@ public class OrderCommandService {
         this.policyProvider = policyProvider;
         this.pricingCalculator = pricingCalculator;
         this.deliveryEstimator = deliveryEstimator;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -102,6 +107,7 @@ public class OrderCommandService {
     /**
      * FR-54: PENDING_PAYMENT → re-price the delivery charge (tax unchanged) and total; CONFIRMED → allowed only when
      * the delivery charge stays the same (else ADDRESS_CHANGE_REPRICES_ORDER); any other status → INVALID_ORDER_STATE.
+     * Publishes {@link OrderAddressChangedEvent} so an existing forward shipment follows the new destination.
      */
     @Transactional
     public OrderResponse changeAddress(Long userId, Long orderId, Long addressId) {
@@ -132,6 +138,8 @@ public class OrderCommandService {
         order.setShippingZone(zone);
         order.setEstimatedDeliveryDate(deliveryEstimator.estimate(maxDays, zone));
         orderRepository.saveAndFlush(order);
+        events.publishEvent(new OrderAddressChangedEvent(order.getId(), userId, address.getPincode(), zone,
+                order.getEstimatedDeliveryDate()));
         log.info("order id={} address changed zone={} deliveryCharge={} total={}", orderId, zone,
                 order.getDeliveryCharge(), order.getTotalAmount());
         return orderMapper.toResponse(order);

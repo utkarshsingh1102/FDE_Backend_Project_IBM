@@ -36,6 +36,7 @@ public class AddressController {
     }
 
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<AddressResponse> create(@Valid @RequestBody AddressRequest request) {
         AddressResponse created = addressService.create(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}").buildAndExpand(created.id()).toUri();

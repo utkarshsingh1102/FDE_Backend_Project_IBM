@@ -1,5 +1,7 @@
 package com.bookworm.bookstore.order.web;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.bookworm.bookstore.order.dto.CheckoutPreviewResponse;
 import com.bookworm.bookstore.order.dto.CheckoutRequest;
 import com.bookworm.bookstore.order.dto.OrderResponse;
@@ -32,6 +34,7 @@ public class CheckoutController {
     }
 
     @PostMapping("/api/v1/orders")
+    @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<OrderResponse> placeOrder(@Valid @RequestBody CheckoutRequest request) {
         OrderResponse order = checkoutService.placeOrder(currentUser.requireUserId(), request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}")

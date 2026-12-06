@@ -1,5 +1,7 @@
 package com.bookworm.bookstore.cart.web;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.bookworm.bookstore.cart.dto.AddCartItemRequest;
 import com.bookworm.bookstore.cart.dto.CartCountResponse;
 import com.bookworm.bookstore.cart.dto.CartResponse;
@@ -36,6 +38,7 @@ public class CartController {
     }
 
     @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public ResponseEntity<Void> clearCart() {
         cartService.clear(currentUser.requireUserId());
         return ResponseEntity.noContent().build();
