@@ -90,9 +90,9 @@ class JwtServiceTest {
     @Test
     void expiryFollowsTheApplicationClock() throws Exception {
         String token = jwtService.issue(reader()).token();
-        // valid now: passes the filter chain (no controller yet → 404, but not 401)
+        // valid now: passes the filter chain and reaches the cart controller
         mockMvc.perform(get("/api/v1/cart").with(bearer(token)))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk());
 
         clock.advance(Duration.ofMinutes(61));
         mockMvc.perform(get("/api/v1/cart").with(bearer(token)))

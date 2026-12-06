@@ -16,7 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Filter-chain level checks (no feature controllers exist in WP0, so authorised requests end in 404). */
+/** Filter-chain level checks (authorised requests reach the controllers). */
 @IntegrationTest
 class SecurityMatrixTest {
 
@@ -70,16 +70,13 @@ class SecurityMatrixTest {
     @Test
     void adminEndpointWithAdminPassesSecurity() throws Exception {
         mockMvc.perform(get("/api/v1/admin/stores").with(asAdmin(1L)))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk());
     }
 
     @Test
     void publicCatalogGetIsNotUnauthorized() throws Exception {
         mockMvc.perform(get("/api/v1/books"))
-                .andExpect(status().is(not(401)))
-                .andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/store/policy")).andExpect(status().is(not(401)));
         mockMvc.perform(get("/api/v1/categories")).andExpect(status().is(not(401)));
     }
